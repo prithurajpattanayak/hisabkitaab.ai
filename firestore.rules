@@ -1,0 +1,1165 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Identity & Validation Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isNonNegNum(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function isNum(val) {
+      return val is int || val is float;
+    }
+
+    // -------------------------------------------------------------------------
+    // Tenant Membership & RBAC Helpers (Master Gate)
+    // -------------------------------------------------------------------------
+    function memberDoc(tenantId) {
+      return get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid));
+    }
+
+    function isTenantMember(tenantId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid))
+        && memberDoc(tenantId).data.status == 'active';
+    }
+
+    function memberRole(tenantId) {
+      return memberDoc(tenantId).data.role;
+    }
+
+    function hasRole(tenantId, roles) {
+      return isTenantMember(tenantId) && memberRole(tenantId) in roles;
+    }
+
+    function isTenantOwner(tenantId) {
+      return hasRole(tenantId, ['owner']);
+    }
+
+    function isOwnerOrManager(tenantId) {
+      return hasRole(tenantId, ['owner', 'manager']);
+    }
+
+    function tenantDoc(tenantId) {
+      return get(/databases/$(database)/documents/tenants/$(tenantId));
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isOptStr(data.email, 254)
+        && isNonEmptyStr(data.displayName, 120)
+        && (!('phone' in data) || isOptStr(data.phone, 20))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserTenantIndex(data) {
+      return data.keys().hasAll(['userId', 'tenantId', 'tenantName', 'businessCategory', 'industryTemplate', 'role', 'status', 'joinedAt'])
+        && data.keys().hasOnly(['userId', 'tenantId', 'tenantName', 'businessCategory', 'industryTemplate', 'role', 'status', 'joinedAt'])
+        && isValidId(data.userId)
+        && isValidId(data.tenantId)
+        && isNonEmptyStr(data.tenantName, 160)
+        && data.businessCategory in ['retail', 'service', 'hybrid']
+        && data.industryTemplate in ['kirana', 'salon', 'garage', 'tailoring', 'laundry']
+        && data.role in ['owner', 'manager', 'cashier', 'inventory', 'receptionist', 'technician']
+        && data.status in ['active', 'deactivated']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidInvitation(data) {
+      return data.keys().hasAll(['tenantId', 'tenantName', 'email', 'employeeName', 'role', 'status', 'invitedBy', 'expiresAt', 'createdAt'])
+        && data.keys().hasOnly(['tenantId', 'tenantName', 'email', 'employeeName', 'role', 'status', 'invitedBy', 'expiresAt', 'createdAt'])
+        && isValidId(data.tenantId)
+        && isNonEmptyStr(data.tenantName, 160)
+        && isNonEmptyStr(data.email, 254)
+        && isNonEmptyStr(data.employeeName, 120)
+        && data.role in ['manager', 'cashier', 'inventory', 'receptionist', 'technician']
+        && data.status in ['pending', 'accepted', 'revoked', 'expired']
+        && isValidId(data.invitedBy)
+        && isNonEmptyStr(data.expiresAt, 40)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTenant(data) {
+      return data.keys().hasAll([
+          'name', 'legalName', 'businessCategory', 'industryTemplate', 'status',
+          'timezone', 'currency', 'phone', 'email', 'addressState', 'addressStateCode',
+          'addressCity', 'addressPin', 'addressLine1', 'gstRegistered', 'gstin',
+          'invoicePrefix', 'nextInvoiceSeq', 'nextCustomerSeq', 'nextSaleSeq',
+          'nextOrderSeq', 'nextPaymentSeq', 'allowWalkInSales', 'allowNegativeStockOverride',
+          'allowBookingOverlap', 'bookingBufferMinutes', 'enabledModules', 'planCode',
+          'planStatus', 'customerCount', 'catalogueCount', 'staffCount', 'ownerId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'legalName', 'businessCategory', 'industryTemplate', 'status',
+          'timezone', 'currency', 'phone', 'email', 'addressState', 'addressStateCode',
+          'addressCity', 'addressPin', 'addressLine1', 'gstRegistered', 'gstin',
+          'invoicePrefix', 'nextInvoiceSeq', 'nextCustomerSeq', 'nextSaleSeq',
+          'nextOrderSeq', 'nextPaymentSeq', 'allowWalkInSales', 'allowNegativeStockOverride',
+          'allowBookingOverlap', 'bookingBufferMinutes', 'enabledModules', 'planCode',
+          'planStatus', 'customerCount', 'catalogueCount', 'staffCount', 'ownerId',
+          'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(data.name, 160)
+        && isOptStr(data.legalName, 200)
+        && data.businessCategory in ['retail', 'service', 'hybrid']
+        && data.industryTemplate in ['kirana', 'salon', 'garage', 'tailoring', 'laundry']
+        && data.status in ['active', 'suspended', 'closure_requested']
+        && isNonEmptyStr(data.timezone, 64)
+        && data.currency == 'INR'
+        && isOptStr(data.phone, 20)
+        && isOptStr(data.email, 254)
+        && isOptStr(data.addressState, 80)
+        && isOptStr(data.addressStateCode, 10)
+        && isOptStr(data.addressCity, 80)
+        && isOptStr(data.addressPin, 12)
+        && isOptStr(data.addressLine1, 240)
+        && data.gstRegistered is bool
+        && isOptStr(data.gstin, 15)
+        && isNonEmptyStr(data.invoicePrefix, 16)
+        && isNonNegNum(data.nextInvoiceSeq)
+        && isNonNegNum(data.nextCustomerSeq)
+        && isNonNegNum(data.nextSaleSeq)
+        && isNonNegNum(data.nextOrderSeq)
+        && isNonNegNum(data.nextPaymentSeq)
+        && data.allowWalkInSales is bool
+        && data.allowNegativeStockOverride is bool
+        && data.allowBookingOverlap is bool
+        && isNonNegNum(data.bookingBufferMinutes)
+        && data.enabledModules is list
+        && data.enabledModules.size() <= 12
+        && data.planCode in ['free', 'standard', 'professional']
+        && data.planStatus in ['active', 'grace']
+        && isNonNegNum(data.customerCount)
+        && isNonNegNum(data.catalogueCount)
+        && isNonNegNum(data.staffCount)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, tenantId, memberId) {
+      return data.keys().hasAll(['tenantId', 'userId', 'email', 'displayName', 'employeeCode', 'designation', 'role', 'status', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['tenantId', 'userId', 'email', 'displayName', 'employeeCode', 'designation', 'inviteId', 'role', 'status', 'joinedAt', 'updatedAt'])
+        && data.tenantId == tenantId
+        && data.userId == memberId
+        && isValidId(data.userId)
+        && isOptStr(data.email, 254)
+        && isNonEmptyStr(data.displayName, 120)
+        && isOptStr(data.employeeCode, 32)
+        && isOptStr(data.designation, 80)
+        && (!('inviteId' in data) || isOptStr(data.inviteId, 128))
+        && data.role in ['owner', 'manager', 'cashier', 'inventory', 'receptionist', 'technician']
+        && data.status in ['active', 'deactivated']
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'customerRef', 'name', 'phone', 'email', 'address', 'state', 'pinCode',
+          'tags', 'marketingOptOut', 'consentSource', 'receivableBalancePaise', 'status',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'customerRef', 'name', 'phone', 'email', 'address', 'state', 'pinCode',
+          'tags', 'marketingOptOut', 'consentSource', 'receivableBalancePaise', 'status',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.tenantId == tenantId
+        && isNonEmptyStr(data.customerRef, 32)
+        && isNonEmptyStr(data.name, 160)
+        && isOptStr(data.phone, 20)
+        && isOptStr(data.email, 254)
+        && isOptStr(data.address, 300)
+        && isOptStr(data.state, 80)
+        && isOptStr(data.pinCode, 12)
+        && data.tags is list
+        && data.tags.size() <= 10
+        && (data.tags.size() == 0 || data.tags[0] is string)
+        && data.marketingOptOut is bool
+        && isOptStr(data.consentSource, 80)
+        && isNum(data.receivableBalancePaise)
+        && data.status in ['active', 'archived']
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerNote(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'customerId', 'note', 'authorId', 'authorName', 'createdAt'])
+        && data.keys().hasOnly(['tenantId', 'customerId', 'note', 'authorId', 'authorName', 'createdAt'])
+        && data.tenantId == tenantId
+        && isValidId(data.customerId)
+        && isNonEmptyStr(data.note, 2000)
+        && data.authorId == request.auth.uid
+        && isNonEmptyStr(data.authorName, 120)
+        && data.createdAt == request.time;
+    }
+
+    function isValidCatalogueItem(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'itemType', 'sku', 'barcode', 'name', 'description', 'category',
+          'unit', 'sellingPricePaise', 'costPricePaise', 'taxRateBps', 'hsnSac',
+          'isStockItem', 'quantityOnHand', 'reorderThreshold', 'durationMinutes',
+          'active', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'itemType', 'sku', 'barcode', 'name', 'description', 'category',
+          'unit', 'sellingPricePaise', 'costPricePaise', 'taxRateBps', 'hsnSac',
+          'isStockItem', 'quantityOnHand', 'reorderThreshold', 'durationMinutes',
+          'active', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.tenantId == tenantId
+        && data.itemType in ['PRODUCT', 'SERVICE']
+        && isOptStr(data.sku, 64)
+        && isOptStr(data.barcode, 64)
+        && isNonEmptyStr(data.name, 160)
+        && isOptStr(data.description, 500)
+        && isOptStr(data.category, 80)
+        && isOptStr(data.unit, 32)
+        && isNonNegNum(data.sellingPricePaise)
+        && isNonNegNum(data.costPricePaise)
+        && isNonNegNum(data.taxRateBps)
+        && isOptStr(data.hsnSac, 20)
+        && data.isStockItem is bool
+        && isNum(data.quantityOnHand)
+        && isNonNegNum(data.reorderThreshold)
+        && isNonNegNum(data.durationMinutes)
+        && data.active is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupplier(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'name', 'contactName', 'phone', 'email', 'gstin', 'address', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tenantId', 'name', 'contactName', 'phone', 'email', 'gstin', 'address', 'status', 'createdAt', 'updatedAt'])
+        && data.tenantId == tenantId
+        && isNonEmptyStr(data.name, 160)
+        && isOptStr(data.contactName, 120)
+        && isOptStr(data.phone, 20)
+        && isOptStr(data.email, 254)
+        && isOptStr(data.gstin, 15)
+        && isOptStr(data.address, 300)
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStockMovement(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'productId', 'productName', 'movementType', 'quantityDelta',
+          'balanceAfter', 'unitCostPaise', 'reasonCode', 'notes', 'sourceType',
+          'sourceId', 'supplierId', 'actorId', 'actorName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'productId', 'productName', 'movementType', 'quantityDelta',
+          'balanceAfter', 'unitCostPaise', 'reasonCode', 'notes', 'sourceType',
+          'sourceId', 'supplierId', 'actorId', 'actorName', 'createdAt'
+        ])
+        && data.tenantId == tenantId
+        && isValidId(data.productId)
+        && isNonEmptyStr(data.productName, 160)
+        && data.movementType in ['OPENING', 'RECEIPT', 'SALE', 'RETURN', 'ADJUSTMENT', 'JOB_PART']
+        && isNum(data.quantityDelta)
+        && isNum(data.balanceAfter)
+        && isNonNegNum(data.unitCostPaise)
+        && isNonEmptyStr(data.reasonCode, 64)
+        && isOptStr(data.notes, 300)
+        && isOptStr(data.sourceType, 40)
+        && isOptStr(data.sourceId, 128)
+        && isOptStr(data.supplierId, 128)
+        && data.actorId == request.auth.uid
+        && isNonEmptyStr(data.actorName, 120)
+        && data.createdAt == request.time;
+    }
+
+    function isValidSale(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'saleRef', 'invoiceNumber', 'idempotencyKey', 'customerId',
+          'customerName', 'isAnonymous', 'status', 'currency', 'items',
+          'subtotalPaise', 'discountType', 'discountValue', 'discountTotalPaise',
+          'taxableTotalPaise', 'cgstTotalPaise', 'sgstTotalPaise', 'igstTotalPaise',
+          'taxTotalPaise', 'grandTotalPaise', 'paidAmountPaise', 'dueAmountPaise',
+          'paymentStatus', 'placeOfSupplyState', 'linkedOrderId', 'voidReason',
+          'creditNoteRef', 'createdBy', 'createdByName', 'finalisedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'saleRef', 'invoiceNumber', 'idempotencyKey', 'customerId',
+          'customerName', 'isAnonymous', 'status', 'currency', 'items',
+          'subtotalPaise', 'discountType', 'discountValue', 'discountTotalPaise',
+          'taxableTotalPaise', 'cgstTotalPaise', 'sgstTotalPaise', 'igstTotalPaise',
+          'taxTotalPaise', 'grandTotalPaise', 'paidAmountPaise', 'dueAmountPaise',
+          'paymentStatus', 'placeOfSupplyState', 'linkedOrderId', 'voidReason',
+          'creditNoteRef', 'createdBy', 'createdByName', 'finalisedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.tenantId == tenantId
+        && isNonEmptyStr(data.saleRef, 40)
+        && isOptStr(data.invoiceNumber, 40)
+        && isOptStr(data.idempotencyKey, 128)
+        && isOptStr(data.customerId, 128)
+        && isOptStr(data.customerName, 160)
+        && data.isAnonymous is bool
+        && data.status in ['DRAFT', 'FINALISED', 'VOIDED', 'PARTIALLY_RETURNED']
+        && data.currency == 'INR'
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 100
+        && data.items[0] is map
+        && isNonNegNum(data.subtotalPaise)
+        && data.discountType in ['AMOUNT', 'PERCENT']
+        && isNonNegNum(data.discountValue)
+        && isNonNegNum(data.discountTotalPaise)
+        && isNonNegNum(data.taxableTotalPaise)
+        && isNonNegNum(data.cgstTotalPaise)
+        && isNonNegNum(data.sgstTotalPaise)
+        && isNonNegNum(data.igstTotalPaise)
+        && isNonNegNum(data.taxTotalPaise)
+        && isNonNegNum(data.grandTotalPaise)
+        && isNonNegNum(data.paidAmountPaise)
+        && isNonNegNum(data.dueAmountPaise)
+        && data.paymentStatus in ['UNPAID', 'PARTIAL', 'PAID', 'VOID']
+        && isOptStr(data.placeOfSupplyState, 80)
+        && isOptStr(data.linkedOrderId, 128)
+        && isOptStr(data.voidReason, 300)
+        && isOptStr(data.creditNoteRef, 40)
+        && isValidId(data.createdBy)
+        && isNonEmptyStr(data.createdByName, 120)
+        && isOptStr(data.finalisedAt, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'paymentRef', 'customerId', 'customerName', 'amountPaise',
+          'currency', 'method', 'verificationSource', 'status', 'unallocatedPaise',
+          'allocations', 'referenceNote', 'reversedPaymentId', 'reversalReason',
+          'recordedBy', 'recordedByName', 'receivedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'paymentRef', 'customerId', 'customerName', 'amountPaise',
+          'currency', 'method', 'verificationSource', 'status', 'unallocatedPaise',
+          'allocations', 'referenceNote', 'reversedPaymentId', 'reversalReason',
+          'recordedBy', 'recordedByName', 'receivedAt', 'createdAt'
+        ])
+        && data.tenantId == tenantId
+        && isNonEmptyStr(data.paymentRef, 40)
+        && isOptStr(data.customerId, 128)
+        && isOptStr(data.customerName, 160)
+        && isNonNegNum(data.amountPaise)
+        && data.amountPaise > 0
+        && data.currency == 'INR'
+        && data.method in ['CASH', 'UPI', 'CARD', 'BANK_TRANSFER']
+        && data.verificationSource in ['MANUAL_ENTRY', 'PROVIDER_CONFIRMED']
+        && data.status in ['RECORDED', 'REVERSED']
+        && isNonNegNum(data.unallocatedPaise)
+        && data.allocations is list
+        && data.allocations.size() <= 50
+        && isOptStr(data.referenceNote, 200)
+        && isOptStr(data.reversedPaymentId, 128)
+        && isOptStr(data.reversalReason, 300)
+        && isValidId(data.recordedBy)
+        && isNonEmptyStr(data.recordedByName, 120)
+        && data.receivedAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLedgerEntry(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'customerId', 'entryType', 'debitPaise', 'creditPaise',
+          'sourceType', 'sourceId', 'sourceRef', 'description', 'actorId', 'postedAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'customerId', 'entryType', 'debitPaise', 'creditPaise',
+          'sourceType', 'sourceId', 'sourceRef', 'description', 'actorId', 'postedAt'
+        ])
+        && data.tenantId == tenantId
+        && isValidId(data.customerId)
+        && data.entryType in ['CHARGE', 'PAYMENT', 'CREDIT_NOTE', 'REVERSAL']
+        && isNonNegNum(data.debitPaise)
+        && isNonNegNum(data.creditPaise)
+        && data.sourceType in ['SALE', 'PAYMENT', 'CREDIT_NOTE', 'REVERSAL']
+        && isValidId(data.sourceId)
+        && isNonEmptyStr(data.sourceRef, 64)
+        && isOptStr(data.description, 240)
+        && data.actorId == request.auth.uid
+        && data.postedAt == request.time;
+    }
+
+    function isValidExpense(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'category', 'description', 'amountPaise', 'taxPaise', 'paymentMethod', 'expenseDate', 'recordedBy', 'recordedByName', 'createdAt'])
+        && data.keys().hasOnly(['tenantId', 'category', 'description', 'amountPaise', 'taxPaise', 'paymentMethod', 'expenseDate', 'recordedBy', 'recordedByName', 'createdAt'])
+        && data.tenantId == tenantId
+        && isNonEmptyStr(data.category, 80)
+        && isOptStr(data.description, 300)
+        && isNonNegNum(data.amountPaise)
+        && data.amountPaise > 0
+        && isNonNegNum(data.taxPaise)
+        && data.paymentMethod in ['CASH', 'UPI', 'CARD', 'BANK_TRANSFER']
+        && isNonEmptyStr(data.expenseDate, 20)
+        && data.recordedBy == request.auth.uid
+        && isNonEmptyStr(data.recordedByName, 120)
+        && data.createdAt == request.time;
+    }
+
+    function isValidOrder(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'orderRef', 'orderKind', 'orderType', 'customerId', 'customerName',
+          'assigneeId', 'assigneeName', 'stageKey', 'stageLabel', 'isTerminal',
+          'dueAt', 'startsAt', 'endsAt', 'durationMinutes', 'serviceId', 'serviceName',
+          'assetIdentifier', 'assetMakeModel', 'complaint', 'diagnosis', 'estimatePaise',
+          'estimateStatus', 'estimateApprovedMethod', 'notes', 'linkedSaleId',
+          'stageHistory', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'orderRef', 'orderKind', 'orderType', 'customerId', 'customerName',
+          'assigneeId', 'assigneeName', 'stageKey', 'stageLabel', 'isTerminal',
+          'dueAt', 'startsAt', 'endsAt', 'durationMinutes', 'serviceId', 'serviceName',
+          'assetIdentifier', 'assetMakeModel', 'complaint', 'diagnosis', 'estimatePaise',
+          'estimateStatus', 'estimateApprovedMethod', 'notes', 'linkedSaleId',
+          'stageHistory', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.tenantId == tenantId
+        && isNonEmptyStr(data.orderRef, 40)
+        && data.orderKind in ['ORDER', 'APPOINTMENT', 'JOB_CARD']
+        && data.orderType in ['kirana', 'retail', 'salon', 'garage', 'tailoring', 'laundry']
+        && isOptStr(data.customerId, 128)
+        && isOptStr(data.customerName, 160)
+        && isOptStr(data.assigneeId, 128)
+        && isOptStr(data.assigneeName, 120)
+        && isNonEmptyStr(data.stageKey, 48)
+        && isNonEmptyStr(data.stageLabel, 64)
+        && data.isTerminal is bool
+        && isOptStr(data.dueAt, 40)
+        && isOptStr(data.startsAt, 40)
+        && isOptStr(data.endsAt, 40)
+        && isNonNegNum(data.durationMinutes)
+        && isOptStr(data.serviceId, 128)
+        && isOptStr(data.serviceName, 160)
+        && isOptStr(data.assetIdentifier, 80)
+        && isOptStr(data.assetMakeModel, 120)
+        && isOptStr(data.complaint, 500)
+        && isOptStr(data.diagnosis, 500)
+        && isNonNegNum(data.estimatePaise)
+        && data.estimateStatus in ['NONE', 'PENDING', 'APPROVED', 'REJECTED']
+        && isOptStr(data.estimateApprovedMethod, 64)
+        && isOptStr(data.notes, 1000)
+        && isOptStr(data.linkedSaleId, 128)
+        && data.stageHistory is list
+        && data.stageHistory.size() <= 40
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'title', 'description', 'assigneeId', 'assigneeName', 'dueDate', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tenantId', 'title', 'description', 'assigneeId', 'assigneeName', 'dueDate', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.tenantId == tenantId
+        && isNonEmptyStr(data.title, 160)
+        && isOptStr(data.description, 500)
+        && isOptStr(data.assigneeId, 128)
+        && isOptStr(data.assigneeName, 120)
+        && isOptStr(data.dueDate, 32)
+        && data.status in ['OPEN', 'IN_PROGRESS', 'COMPLETED']
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'recipientId', 'category', 'title', 'message', 'read', 'createdAt'])
+        && data.keys().hasOnly(['tenantId', 'recipientId', 'category', 'title', 'message', 'read', 'createdAt'])
+        && data.tenantId == tenantId
+        && isValidId(data.recipientId)
+        && data.category in ['SYSTEM', 'ASSIGNMENT', 'LOW_STOCK', 'PLAN_LIMIT', 'PAYMENT_REMINDER', 'LEAD_RESCUE']
+        && isNonEmptyStr(data.title, 160)
+        && isNonEmptyStr(data.message, 500)
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'actorId', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'outcome', 'details', 'timestamp'])
+        && data.keys().hasOnly(['tenantId', 'actorId', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'outcome', 'details', 'timestamp'])
+        && data.tenantId == tenantId
+        && data.actorId == request.auth.uid
+        && isOptStr(data.actorEmail, 254)
+        && isOptStr(data.actorRole, 40)
+        && isNonEmptyStr(data.action, 80)
+        && isNonEmptyStr(data.targetType, 64)
+        && isOptStr(data.targetId, 128)
+        && data.outcome in ['SUCCESS', 'DENIED']
+        && isOptStr(data.details, 500)
+        && data.timestamp == request.time;
+    }
+
+    function isValidPrivacyRequest(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'requestType', 'targetRef', 'status', 'reason', 'retentionNote', 'requestedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tenantId', 'requestType', 'targetRef', 'status', 'reason', 'retentionNote', 'requestedBy', 'createdAt', 'updatedAt'])
+        && data.tenantId == tenantId
+        && data.requestType in ['DATA_EXPORT', 'CUSTOMER_ERASURE', 'TENANT_CLOSURE']
+        && isOptStr(data.targetRef, 128)
+        && data.status in ['REQUESTED', 'COMPLETED', 'HOLD_EXPLAINED']
+        && isOptStr(data.reason, 400)
+        && isOptStr(data.retentionNote, 400)
+        && isValidId(data.requestedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLead(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'leadRef', 'customerId', 'customerName', 'phone', 'email',
+          'source', 'problemSummary', 'intakeQuestions', 'intakeResponses',
+          'intakeFormToken', 'intakeStatus', 'estimatedValuePaise', 'priority',
+          'priorityScore', 'priorityReason', 'nextFollowUpAt', 'lastContactedAt',
+          'stage', 'rescueOutreachDraft', 'assigneeId', 'assigneeName',
+          'linkedSaleId', 'lostReason', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'leadRef', 'customerId', 'customerName', 'phone', 'email',
+          'source', 'problemSummary', 'intakeQuestions', 'intakeResponses',
+          'intakeFormToken', 'intakeStatus', 'estimatedValuePaise', 'priority',
+          'priorityScore', 'priorityReason', 'nextFollowUpAt', 'lastContactedAt',
+          'stage', 'rescueOutreachDraft', 'assigneeId', 'assigneeName',
+          'linkedSaleId', 'lostReason', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.tenantId == tenantId
+        && isNonEmptyStr(data.leadRef, 32)
+        && isOptStr(data.customerId, 128)
+        && isNonEmptyStr(data.customerName, 160)
+        && isOptStr(data.phone, 20)
+        && isOptStr(data.email, 254)
+        && data.source in ['WALK_IN', 'PHONE', 'WHATSAPP', 'INSTAGRAM', 'REFERRAL', 'WEB_FORM']
+        && isOptStr(data.problemSummary, 1000)
+        && data.intakeQuestions is list
+        && data.intakeQuestions.size() <= 10
+        && isOptStr(data.intakeResponses, 2000)
+        && isOptStr(data.intakeFormToken, 128)
+        && data.intakeStatus in ['NOT_SENT', 'SENT', 'RESPONDED']
+        && isNonNegNum(data.estimatedValuePaise)
+        && data.priority in ['URGENT', 'HIGH', 'MEDIUM', 'LOW']
+        && isNonNegNum(data.priorityScore)
+        && data.priorityScore <= 100
+        && isOptStr(data.priorityReason, 500)
+        && isOptStr(data.nextFollowUpAt, 40)
+        && isOptStr(data.lastContactedAt, 40)
+        && data.stage in ['NEW', 'INTAKE_SENT', 'QUALIFIED', 'RESCUED', 'CONVERTED', 'LOST']
+        && isOptStr(data.rescueOutreachDraft, 1500)
+        && isOptStr(data.assigneeId, 128)
+        && isOptStr(data.assigneeName, 120)
+        && isOptStr(data.linkedSaleId, 128)
+        && isOptStr(data.lostReason, 300)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Top-Level Identity, Workspace Index & Invitations
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'email', 'updatedAt']);
+      allow list, delete: if false;
+    }
+
+    match /userTenants/{membershipKey} {
+      allow get: if isValidId(membershipKey)
+        && isVerifiedUser()
+        && existing().userId == request.auth.uid;
+      allow list: if isVerifiedUser()
+        && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(membershipKey)
+        && isVerifiedUser()
+        && isValidUserTenantIndex(incoming())
+        && incoming().joinedAt == request.time
+        && (
+          (incoming().userId == request.auth.uid && incoming().role == 'owner'
+            && getAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId)/members/$(request.auth.uid)).data.role == 'owner')
+          ||
+          (incoming().userId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId)/members/$(request.auth.uid)).data.role == incoming().role
+            && getAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId)/members/$(request.auth.uid)).data.status == 'active')
+          ||
+          isTenantOwner(incoming().tenantId)
+        );
+      allow update: if isValidId(membershipKey)
+        && isVerifiedUser()
+        && isValidUserTenantIndex(incoming())
+        && isTenantOwner(existing().tenantId)
+        && incoming().userId == existing().userId
+        && incoming().tenantId == existing().tenantId
+        && incoming().joinedAt == existing().joinedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'tenantName']);
+      allow delete: if false;
+    }
+
+    match /invitations/{inviteId} {
+      allow get: if isValidId(inviteId)
+        && isVerifiedUser()
+        && (existing().email == request.auth.token.email.lower() || isTenantMember(existing().tenantId));
+      allow list: if isVerifiedUser()
+        && (resource.data.email == request.auth.token.email.lower() || isTenantMember(resource.data.tenantId));
+      allow create: if isValidId(inviteId)
+        && isVerifiedUser()
+        && isValidInvitation(incoming())
+        && isTenantOwner(incoming().tenantId)
+        && incoming().invitedBy == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(inviteId)
+        && isVerifiedUser()
+        && isValidInvitation(incoming())
+        && incoming().tenantId == existing().tenantId
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().invitedBy == existing().invitedBy
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isTenantOwner(existing().tenantId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+          ||
+          (existing().email == request.auth.token.email.lower()
+            && existing().status == 'pending'
+            && incoming().status == 'accepted'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+        );
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Tenant Workspace Root & Master-Gated Subcollections
+    // -------------------------------------------------------------------------
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId) && isTenantMember(tenantId);
+      allow list: if false;
+
+      allow create: if isValidId(tenantId)
+        && isVerifiedUser()
+        && isValidTenant(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().planCode == 'free'
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.role == 'owner';
+
+      allow update: if isValidId(tenantId)
+        && isVerifiedUser()
+        && isValidTenant(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Owner configuration, module flags, plan changes
+          (isTenantOwner(tenantId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'legalName', 'phone', 'email', 'addressState', 'addressStateCode',
+              'addressCity', 'addressPin', 'addressLine1', 'gstRegistered', 'gstin',
+              'invoicePrefix', 'allowWalkInSales', 'allowNegativeStockOverride',
+              'allowBookingOverlap', 'bookingBufferMinutes', 'enabledModules',
+              'planCode', 'planStatus', 'status', 'updatedAt', 'staffCount',
+              'nextCustomerSeq', 'nextSaleSeq', 'nextInvoiceSeq', 'nextOrderSeq', 'nextPaymentSeq',
+              'customerCount', 'catalogueCount'
+            ]))
+          ||
+          // Atomic sequence & usage counter updates during active member operations
+          (hasRole(tenantId, ['owner', 'manager', 'cashier', 'receptionist', 'inventory', 'technician'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nextCustomerSeq', 'nextSaleSeq', 'nextInvoiceSeq', 'nextOrderSeq', 'nextPaymentSeq',
+              'customerCount', 'catalogueCount', 'updatedAt'
+            ]))
+          ||
+          // Invited employee joining atomically increments staffCount by 1
+          (!exists(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.status == 'active'
+            && incoming().staffCount == existing().staffCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['staffCount', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      // Members & RBAC
+      match /members/{memberId} {
+        allow get: if isValidId(tenantId) && isValidId(memberId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+
+        allow create: if isValidId(tenantId)
+          && isValidId(memberId)
+          && isVerifiedUser()
+          && isValidMember(incoming(), tenantId, memberId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            // Onboarding owner atomic creation
+            (memberId == request.auth.uid
+              && incoming().role == 'owner'
+              && incoming().status == 'active'
+              && getAfter(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerId == request.auth.uid)
+            ||
+            // Invited employee accepting a verified pending invitation (Free plan cap: max 2 = 1 owner + 1 staff)
+            (memberId == request.auth.uid
+              && incoming().status == 'active'
+              && incoming().role != 'owner'
+              && ('inviteId' in incoming())
+              && isValidId(incoming().inviteId)
+              && exists(/databases/$(database)/documents/invitations/$(incoming().inviteId))
+              && get(/databases/$(database)/documents/invitations/$(incoming().inviteId)).data.tenantId == tenantId
+              && get(/databases/$(database)/documents/invitations/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
+              && get(/databases/$(database)/documents/invitations/$(incoming().inviteId)).data.status == 'pending'
+              && get(/databases/$(database)/documents/invitations/$(incoming().inviteId)).data.role == incoming().role
+              && (tenantDoc(tenantId).data.planCode != 'free' || tenantDoc(tenantId).data.staffCount < 2))
+            ||
+            // Owner adding member directly (with Free plan staff cap check)
+            (isTenantOwner(tenantId)
+              && incoming().role != 'owner'
+              && (tenantDoc(tenantId).data.planCode != 'free' || tenantDoc(tenantId).data.staffCount < 2))
+          );
+
+        allow update: if isValidId(tenantId)
+          && isValidId(memberId)
+          && isTenantOwner(tenantId)
+          && isValidMember(incoming(), tenantId, memberId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().userId == existing().userId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && (existing().role != 'owner' || incoming().role == 'owner')
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'designation', 'employeeCode', 'displayName', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // Customers (CRM)
+      match /customers/{customerId} {
+        allow get: if isValidId(tenantId) && isValidId(customerId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+
+        allow create: if isValidId(tenantId)
+          && isValidId(customerId)
+          && hasRole(tenantId, ['owner', 'manager', 'cashier', 'receptionist'])
+          && isValidCustomer(incoming(), tenantId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (tenantDoc(tenantId).data.planCode != 'free' || tenantDoc(tenantId).data.customerCount < 100);
+
+        allow update: if isValidId(tenantId)
+          && isValidId(customerId)
+          && isTenantMember(tenantId)
+          && isValidCustomer(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().customerRef == existing().customerRef
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (hasRole(tenantId, ['owner', 'manager', 'receptionist'])
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'phone', 'email', 'address', 'state', 'pinCode', 'tags',
+                'marketingOptOut', 'consentSource', 'status', 'receivableBalancePaise', 'updatedAt'
+              ]))
+            ||
+            (hasRole(tenantId, ['cashier'])
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'phone', 'email', 'address', 'state', 'pinCode', 'receivableBalancePaise', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if false;
+      }
+
+      // Customer Internal Notes (append-only)
+      match /customerNotes/{noteId} {
+        allow get: if isValidId(tenantId) && isValidId(noteId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(noteId) && isTenantMember(tenantId) && isValidCustomerNote(incoming(), tenantId);
+        allow update, delete: if false;
+      }
+
+      // Product & Service Catalogue
+      match /catalogue/{itemId} {
+        allow get: if isValidId(tenantId) && isValidId(itemId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+
+        allow create: if isValidId(tenantId)
+          && isValidId(itemId)
+          && hasRole(tenantId, ['owner', 'manager', 'inventory'])
+          && isValidCatalogueItem(incoming(), tenantId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (tenantDoc(tenantId).data.planCode != 'free' || tenantDoc(tenantId).data.catalogueCount < 100);
+
+        allow update: if isValidId(tenantId)
+          && isValidId(itemId)
+          && isTenantMember(tenantId)
+          && isValidCatalogueItem(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().itemType == existing().itemType
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (hasRole(tenantId, ['owner', 'manager', 'inventory'])
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'sku', 'barcode', 'name', 'description', 'category', 'unit',
+                'sellingPricePaise', 'costPricePaise', 'taxRateBps', 'hsnSac',
+                'isStockItem', 'quantityOnHand', 'reorderThreshold', 'durationMinutes',
+                'active', 'updatedAt'
+              ]))
+            ||
+            (hasRole(tenantId, ['cashier', 'technician', 'receptionist'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['quantityOnHand', 'updatedAt']))
+          );
+
+        allow delete: if false;
+      }
+
+      // Suppliers
+      match /suppliers/{supplierId} {
+        allow get: if isValidId(tenantId) && isValidId(supplierId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId)
+          && isValidId(supplierId)
+          && hasRole(tenantId, ['owner', 'manager', 'inventory'])
+          && isValidSupplier(incoming(), tenantId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(tenantId)
+          && isValidId(supplierId)
+          && hasRole(tenantId, ['owner', 'manager', 'inventory'])
+          && isValidSupplier(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'contactName', 'phone', 'email', 'gstin', 'address', 'status', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Stock Movements (append-only)
+      match /stockMovements/{movementId} {
+        allow get: if isValidId(tenantId) && isValidId(movementId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId)
+          && isValidId(movementId)
+          && hasRole(tenantId, ['owner', 'manager', 'inventory', 'cashier', 'technician'])
+          && isValidStockMovement(incoming(), tenantId);
+        allow update, delete: if false;
+      }
+
+      // Sales & Invoices (finalised invoices immutable except payment allocation or authorised void/credit note)
+      match /sales/{saleId} {
+        allow get: if isValidId(tenantId) && isValidId(saleId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+
+        allow create: if isValidId(tenantId)
+          && isValidId(saleId)
+          && hasRole(tenantId, ['owner', 'manager', 'cashier', 'receptionist'])
+          && isValidSale(incoming(), tenantId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().status in ['DRAFT', 'FINALISED']
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(tenantId)
+          && isValidId(saleId)
+          && isTenantMember(tenantId)
+          && isValidSale(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().saleRef == existing().saleRef
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (existing().status == 'DRAFT'
+              && hasRole(tenantId, ['owner', 'manager', 'cashier', 'receptionist'])
+              && incoming().status in ['DRAFT', 'FINALISED']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'customerId', 'customerName', 'isAnonymous', 'status', 'invoiceNumber',
+                'items', 'subtotalPaise', 'discountType', 'discountValue', 'discountTotalPaise',
+                'taxableTotalPaise', 'cgstTotalPaise', 'sgstTotalPaise', 'igstTotalPaise',
+                'taxTotalPaise', 'grandTotalPaise', 'paidAmountPaise', 'dueAmountPaise',
+                'paymentStatus', 'placeOfSupplyState', 'finalisedAt', 'updatedAt'
+              ]))
+            ||
+            (existing().status == 'FINALISED'
+              && hasRole(tenantId, ['owner', 'manager', 'cashier', 'receptionist'])
+              && incoming().status == 'FINALISED'
+              && incoming().grandTotalPaise == existing().grandTotalPaise
+              && incoming().diff(existing()).affectedKeys().hasOnly(['paidAmountPaise', 'dueAmountPaise', 'paymentStatus', 'updatedAt']))
+            ||
+            (existing().status == 'FINALISED'
+              && isOwnerOrManager(tenantId)
+              && incoming().status in ['VOIDED', 'PARTIALLY_RETURNED']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'dueAmountPaise', 'voidReason', 'creditNoteRef', 'updatedAt']))
+          );
+
+        allow delete: if false;
+      }
+
+      // Payments (financial event, immutable except owner/manager reversal)
+      match /payments/{paymentId} {
+        allow get: if isValidId(tenantId) && isValidId(paymentId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+
+        allow create: if isValidId(tenantId)
+          && isValidId(paymentId)
+          && hasRole(tenantId, ['owner', 'manager', 'cashier', 'receptionist'])
+          && isValidPayment(incoming(), tenantId)
+          && incoming().recordedBy == request.auth.uid
+          && incoming().receivedAt == request.time
+          && incoming().createdAt == request.time;
+
+        allow update: if isValidId(tenantId)
+          && isValidId(paymentId)
+          && isOwnerOrManager(tenantId)
+          && isValidPayment(incoming(), tenantId)
+          && existing().status == 'RECORDED'
+          && incoming().status == 'REVERSED'
+          && incoming().tenantId == existing().tenantId
+          && incoming().paymentRef == existing().paymentRef
+          && incoming().amountPaise == existing().amountPaise
+          && incoming().recordedBy == existing().recordedBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reversalReason', 'unallocatedPaise']);
+
+        allow delete: if false;
+      }
+
+      // Customer Financial Ledger (strictly append-only)
+      match /ledgerEntries/{entryId} {
+        allow get: if isValidId(tenantId) && isValidId(entryId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId)
+          && isValidId(entryId)
+          && hasRole(tenantId, ['owner', 'manager', 'cashier', 'receptionist'])
+          && isValidLedgerEntry(incoming(), tenantId);
+        allow update, delete: if false;
+      }
+
+      // Expenses (owner/manager)
+      match /expenses/{expenseId} {
+        allow get: if isValidId(tenantId) && isValidId(expenseId) && isOwnerOrManager(tenantId);
+        allow list: if isValidId(tenantId) && isOwnerOrManager(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(expenseId) && isOwnerOrManager(tenantId) && isValidExpense(incoming(), tenantId);
+        allow update, delete: if false;
+      }
+
+      // Orders, Appointments & Job Cards
+      match /orders/{orderId} {
+        allow get: if isValidId(tenantId) && isValidId(orderId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+
+        allow create: if isValidId(tenantId)
+          && isValidId(orderId)
+          && hasRole(tenantId, ['owner', 'manager', 'cashier', 'receptionist', 'technician'])
+          && isValidOrder(incoming(), tenantId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(tenantId)
+          && isValidId(orderId)
+          && isTenantMember(tenantId)
+          && isValidOrder(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().orderRef == existing().orderRef
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (hasRole(tenantId, ['owner', 'manager', 'receptionist', 'cashier'])
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'customerId', 'customerName', 'assigneeId', 'assigneeName', 'stageKey',
+                'stageLabel', 'isTerminal', 'dueAt', 'startsAt', 'endsAt', 'durationMinutes',
+                'serviceId', 'serviceName', 'assetIdentifier', 'assetMakeModel', 'complaint',
+                'diagnosis', 'estimatePaise', 'estimateStatus', 'estimateApprovedMethod',
+                'notes', 'linkedSaleId', 'stageHistory', 'updatedAt'
+              ]))
+            ||
+            (hasRole(tenantId, ['technician'])
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'stageKey', 'stageLabel', 'isTerminal', 'diagnosis', 'notes', 'stageHistory', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if false;
+      }
+
+      // Tasks
+      match /tasks/{taskId} {
+        allow get: if isValidId(tenantId) && isValidId(taskId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+
+        allow create: if isValidId(tenantId)
+          && isValidId(taskId)
+          && isOwnerOrManager(tenantId)
+          && isValidTask(incoming(), tenantId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(tenantId)
+          && isValidId(taskId)
+          && isTenantMember(tenantId)
+          && isValidTask(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isOwnerOrManager(tenantId)
+            || (existing().assigneeId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          );
+
+        allow delete: if false;
+      }
+
+      // Notifications
+      match /notifications/{notificationId} {
+        allow get: if isValidId(tenantId) && isValidId(notificationId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId)
+          && isValidId(notificationId)
+          && isTenantMember(tenantId)
+          && isValidNotification(incoming(), tenantId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(tenantId)
+          && isValidId(notificationId)
+          && isTenantMember(tenantId)
+          && isValidNotification(incoming(), tenantId)
+          && (existing().recipientId == request.auth.uid || isOwnerOrManager(tenantId))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if false;
+      }
+
+      // Audit Logs (immutable, append-only)
+      match /auditLogs/{logId} {
+        allow get: if isValidId(tenantId) && isValidId(logId) && isOwnerOrManager(tenantId);
+        allow list: if isValidId(tenantId) && isOwnerOrManager(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(logId) && isTenantMember(tenantId) && isValidAuditLog(incoming(), tenantId);
+        allow update, delete: if false;
+      }
+
+      // Privacy, Data Export & Tenant Closure Requests
+      match /privacyRequests/{requestId} {
+        allow get: if isValidId(tenantId) && isValidId(requestId) && isTenantOwner(tenantId);
+        allow list: if isValidId(tenantId) && isTenantOwner(tenantId);
+        allow create: if isValidId(tenantId)
+          && isValidId(requestId)
+          && isTenantOwner(tenantId)
+          && isValidPrivacyRequest(incoming(), tenantId)
+          && incoming().requestedBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(tenantId)
+          && isValidId(requestId)
+          && isTenantOwner(tenantId)
+          && isValidPrivacyRequest(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().requestedBy == existing().requestedBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'retentionNote', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Lead Rescue & Personalised Intake
+      match /leads/{leadId} {
+        allow get: if isValidId(tenantId) && isValidId(leadId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+
+        allow create: if isValidId(tenantId)
+          && isValidId(leadId)
+          && hasRole(tenantId, ['owner', 'manager', 'cashier', 'receptionist'])
+          && isValidLead(incoming(), tenantId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(tenantId)
+          && isValidId(leadId)
+          && hasRole(tenantId, ['owner', 'manager', 'cashier', 'receptionist'])
+          && isValidLead(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().leadRef == existing().leadRef
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerId', 'customerName', 'phone', 'email', 'source',
+            'problemSummary', 'intakeQuestions', 'intakeResponses',
+            'intakeFormToken', 'intakeStatus', 'estimatedValuePaise',
+            'priority', 'priorityScore', 'priorityReason', 'nextFollowUpAt',
+            'lastContactedAt', 'stage', 'rescueOutreachDraft', 'assigneeId',
+            'assigneeName', 'linkedSaleId', 'lostReason', 'updatedAt'
+          ]);
+
+        allow delete: if false;
+      }
+    }
+  }
+}

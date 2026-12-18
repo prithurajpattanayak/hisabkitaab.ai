@@ -1,0 +1,507 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user identity profile isolated by user ID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserTenantIndex": {
+      "title": "UserTenantIndex",
+      "description": "Index mapping a user to their active or deactivated business tenant memberships.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "businessCategory": { "type": "string", "enum": ["retail", "service", "hybrid"] },
+        "industryTemplate": { "type": "string", "enum": ["kirana", "salon", "garage", "tailoring", "laundry"] },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier", "inventory", "receptionist", "technician"] },
+        "status": { "type": "string", "enum": ["active", "deactivated"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "tenantId", "tenantName", "businessCategory", "industryTemplate", "role", "status", "joinedAt"]
+    },
+    "Invitation": {
+      "title": "Invitation",
+      "description": "Employee invitation issued by a tenant owner with expiry and assigned role.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "employeeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["manager", "cashier", "inventory", "receptionist", "technician"] },
+        "status": { "type": "string", "enum": ["pending", "accepted", "revoked", "expired"] },
+        "invitedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "tenantName", "email", "employeeName", "role", "status", "invitedBy", "expiresAt", "createdAt"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Isolated small business workspace with configuration, GST profile, counters, and plan entitlements.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "legalName": { "type": "string", "maxLength": 200 },
+        "businessCategory": { "type": "string", "enum": ["retail", "service", "hybrid"] },
+        "industryTemplate": { "type": "string", "enum": ["kirana", "salon", "garage", "tailoring", "laundry"] },
+        "status": { "type": "string", "enum": ["active", "suspended", "closure_requested"] },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "phone": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 254 },
+        "addressState": { "type": "string", "maxLength": 80 },
+        "addressStateCode": { "type": "string", "maxLength": 10 },
+        "addressCity": { "type": "string", "maxLength": 80 },
+        "addressPin": { "type": "string", "maxLength": 12 },
+        "addressLine1": { "type": "string", "maxLength": 240 },
+        "gstRegistered": { "type": "boolean" },
+        "gstin": { "type": "string", "maxLength": 15 },
+        "invoicePrefix": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "nextInvoiceSeq": { "type": "number" },
+        "nextCustomerSeq": { "type": "number" },
+        "nextSaleSeq": { "type": "number" },
+        "nextOrderSeq": { "type": "number" },
+        "nextPaymentSeq": { "type": "number" },
+        "allowWalkInSales": { "type": "boolean" },
+        "allowNegativeStockOverride": { "type": "boolean" },
+        "allowBookingOverlap": { "type": "boolean" },
+        "bookingBufferMinutes": { "type": "number" },
+        "enabledModules": { "type": "array" },
+        "planCode": { "type": "string", "enum": ["free", "standard", "professional"] },
+        "planStatus": { "type": "string", "enum": ["active", "grace"] },
+        "customerCount": { "type": "number" },
+        "catalogueCount": { "type": "number" },
+        "staffCount": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "businessCategory", "industryTemplate", "status", "timezone", "currency", "invoicePrefix", "planCode", "planStatus", "ownerId", "createdAt", "updatedAt"]
+    },
+    "TenantMember": {
+      "title": "TenantMember",
+      "description": "Tenant-scoped user membership and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "employeeCode": { "type": "string", "maxLength": 32 },
+        "designation": { "type": "string", "maxLength": 80 },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier", "inventory", "receptionist", "technician"] },
+        "status": { "type": "string", "enum": ["active", "deactivated"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "userId", "email", "displayName", "role", "status", "joinedAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Tenant-owned customer CRM profile with consent state and ledger-derived receivable balance.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerRef": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 254 },
+        "address": { "type": "string", "maxLength": 300 },
+        "state": { "type": "string", "maxLength": 80 },
+        "pinCode": { "type": "string", "maxLength": 12 },
+        "tags": { "type": "array" },
+        "marketingOptOut": { "type": "boolean" },
+        "consentSource": { "type": "string", "maxLength": 80 },
+        "receivableBalancePaise": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "customerRef", "name", "marketingOptOut", "receivableBalancePaise", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CustomerNote": {
+      "title": "CustomerNote",
+      "description": "Internal timestamped note attached to a customer profile.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "note": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "customerId", "note", "authorId", "authorName", "createdAt"]
+    },
+    "CatalogueItem": {
+      "title": "CatalogueItem",
+      "description": "Tenant product or service record with pricing, tax rate, and optional inventory tracking.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "itemType": { "type": "string", "enum": ["PRODUCT", "SERVICE"] },
+        "sku": { "type": "string", "maxLength": 64 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "maxLength": 80 },
+        "unit": { "type": "string", "maxLength": 32 },
+        "sellingPricePaise": { "type": "number" },
+        "costPricePaise": { "type": "number" },
+        "taxRateBps": { "type": "number" },
+        "hsnSac": { "type": "string", "maxLength": 20 },
+        "isStockItem": { "type": "boolean" },
+        "quantityOnHand": { "type": "number" },
+        "reorderThreshold": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "itemType", "name", "sellingPricePaise", "taxRateBps", "isStockItem", "quantityOnHand", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Supplier master record for stock receipts and purchasing.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 254 },
+        "gstin": { "type": "string", "maxLength": 15 },
+        "address": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "name", "status", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Append-only stock movement ledger event for opening stock, receipts, sales, adjustments, and job parts.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "movementType": { "type": "string", "enum": ["OPENING", "RECEIPT", "SALE", "RETURN", "ADJUSTMENT", "JOB_PART"] },
+        "quantityDelta": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "unitCostPaise": { "type": "number" },
+        "reasonCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "sourceType": { "type": "string", "maxLength": 40 },
+        "sourceId": { "type": "string", "maxLength": 128 },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "productId", "productName", "movementType", "quantityDelta", "balanceAfter", "reasonCode", "actorId", "actorName", "createdAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "POS sale and immutable finalised invoice document.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "saleRef": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "invoiceNumber": { "type": "string", "maxLength": 40 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "isAnonymous": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["DRAFT", "FINALISED", "VOIDED", "PARTIALLY_RETURNED"] },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "items": { "type": "array" },
+        "subtotalPaise": { "type": "number" },
+        "discountType": { "type": "string", "enum": ["AMOUNT", "PERCENT"] },
+        "discountValue": { "type": "number" },
+        "discountTotalPaise": { "type": "number" },
+        "taxableTotalPaise": { "type": "number" },
+        "cgstTotalPaise": { "type": "number" },
+        "sgstTotalPaise": { "type": "number" },
+        "igstTotalPaise": { "type": "number" },
+        "taxTotalPaise": { "type": "number" },
+        "grandTotalPaise": { "type": "number" },
+        "paidAmountPaise": { "type": "number" },
+        "dueAmountPaise": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PARTIAL", "PAID", "VOID"] },
+        "placeOfSupplyState": { "type": "string", "maxLength": 80 },
+        "linkedOrderId": { "type": "string", "maxLength": 128 },
+        "voidReason": { "type": "string", "maxLength": 300 },
+        "creditNoteRef": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "finalisedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "saleRef", "status", "currency", "items", "subtotalPaise", "grandTotalPaise", "paidAmountPaise", "dueAmountPaise", "paymentStatus", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Separate financial payment event with allocations and manual vs provider-confirmed source.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "paymentRef": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "amountPaise": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "method": { "type": "string", "enum": ["CASH", "UPI", "CARD", "BANK_TRANSFER"] },
+        "verificationSource": { "type": "string", "enum": ["MANUAL_ENTRY", "PROVIDER_CONFIRMED"] },
+        "status": { "type": "string", "enum": ["RECORDED", "REVERSED"] },
+        "unallocatedPaise": { "type": "number" },
+        "allocations": { "type": "array" },
+        "referenceNote": { "type": "string", "maxLength": 200 },
+        "reversedPaymentId": { "type": "string", "maxLength": 128 },
+        "reversalReason": { "type": "string", "maxLength": 300 },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "receivedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "paymentRef", "amountPaise", "currency", "method", "verificationSource", "status", "unallocatedPaise", "allocations", "recordedBy", "recordedByName", "receivedAt", "createdAt"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Append-only customer financial ledger movement.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entryType": { "type": "string", "enum": ["CHARGE", "PAYMENT", "CREDIT_NOTE", "REVERSAL"] },
+        "debitPaise": { "type": "number" },
+        "creditPaise": { "type": "number" },
+        "sourceType": { "type": "string", "enum": ["SALE", "PAYMENT", "CREDIT_NOTE", "REVERSAL"] },
+        "sourceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sourceRef": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 240 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "postedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "customerId", "entryType", "debitPaise", "creditPaise", "sourceType", "sourceId", "sourceRef", "actorId", "postedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Basic business expense record.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "amountPaise": { "type": "number" },
+        "taxPaise": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "UPI", "CARD", "BANK_TRANSFER"] },
+        "expenseDate": { "type": "string", "maxLength": 20 },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "category", "amountPaise", "paymentMethod", "expenseDate", "recordedBy", "recordedByName", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Operational work order, appointment booking, or service/garage job card.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderRef": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "orderKind": { "type": "string", "enum": ["ORDER", "APPOINTMENT", "JOB_CARD"] },
+        "orderType": { "type": "string", "enum": ["retail", "salon", "garage", "tailoring", "laundry"] },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "assigneeId": { "type": "string", "maxLength": 128 },
+        "assigneeName": { "type": "string", "maxLength": 120 },
+        "stageKey": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "stageLabel": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "isTerminal": { "type": "boolean" },
+        "dueAt": { "type": "string", "maxLength": 40 },
+        "startsAt": { "type": "string", "maxLength": 40 },
+        "endsAt": { "type": "string", "maxLength": 40 },
+        "durationMinutes": { "type": "number" },
+        "serviceId": { "type": "string", "maxLength": 128 },
+        "serviceName": { "type": "string", "maxLength": 160 },
+        "assetIdentifier": { "type": "string", "maxLength": 80 },
+        "assetMakeModel": { "type": "string", "maxLength": 120 },
+        "complaint": { "type": "string", "maxLength": 500 },
+        "diagnosis": { "type": "string", "maxLength": 500 },
+        "estimatePaise": { "type": "number" },
+        "estimateStatus": { "type": "string", "enum": ["NONE", "PENDING", "APPROVED", "REJECTED"] },
+        "estimateApprovedMethod": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "linkedSaleId": { "type": "string", "maxLength": 128 },
+        "stageHistory": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "orderRef", "orderKind", "orderType", "stageKey", "stageLabel", "isTerminal", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Internal employee task assignment.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 500 },
+        "assigneeId": { "type": "string", "maxLength": 128 },
+        "assigneeName": { "type": "string", "maxLength": 120 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "COMPLETED"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "title", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification scoped to a tenant and recipient.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["SYSTEM", "ASSIGNMENT", "LOW_STOCK", "PLAN_LIMIT", "PAYMENT_REMINDER"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "recipientId", "category", "title", "message", "read", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and business audit event.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "outcome": { "type": "string", "enum": ["SUCCESS", "DENIED"] },
+        "details": { "type": "string", "maxLength": 500 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "actorId", "action", "targetType", "outcome", "timestamp"]
+    },
+    "PrivacyRequest": {
+      "title": "PrivacyRequest",
+      "description": "Data export, customer erasure, or tenant closure tracking record.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requestType": { "type": "string", "enum": ["DATA_EXPORT", "CUSTOMER_ERASURE", "TENANT_CLOSURE"] },
+        "targetRef": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["REQUESTED", "COMPLETED", "HOLD_EXPLAINED"] },
+        "reason": { "type": "string", "maxLength": 400 },
+        "retentionNote": { "type": "string", "maxLength": 400 },
+        "requestedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "requestType", "status", "requestedBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Personal user profile isolated to the authenticated user."
+    },
+    "/userTenants/{membershipKey}": {
+      "schema": { "$ref": "#/entities/UserTenantIndex" },
+      "description": "User-to-tenant membership index for workspace switching."
+    },
+    "/invitations/{inviteId}": {
+      "schema": { "$ref": "#/entities/Invitation" },
+      "description": "Employee invitations scoped to a tenant and invited email."
+    },
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Business tenant workspace root."
+    },
+    "/tenants/{tenantId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/TenantMember" },
+      "description": "Tenant staff memberships and role assignments."
+    },
+    "/tenants/{tenantId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer profiles belonging to a tenant."
+    },
+    "/tenants/{tenantId}/customerNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/CustomerNote" },
+      "description": "Internal customer notes belonging to a tenant."
+    },
+    "/tenants/{tenantId}/catalogue/{itemId}": {
+      "schema": { "$ref": "#/entities/CatalogueItem" },
+      "description": "Product and service catalogue items belonging to a tenant."
+    },
+    "/tenants/{tenantId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Suppliers belonging to a tenant."
+    },
+    "/tenants/{tenantId}/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Append-only stock movement records belonging to a tenant."
+    },
+    "/tenants/{tenantId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Sales and finalised invoice records belonging to a tenant."
+    },
+    "/tenants/{tenantId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Customer payment and reversal events belonging to a tenant."
+    },
+    "/tenants/{tenantId}/ledgerEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Append-only customer financial ledger entries."
+    },
+    "/tenants/{tenantId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Business expense records belonging to a tenant."
+    },
+    "/tenants/{tenantId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Orders, appointments, and service job cards belonging to a tenant."
+    },
+    "/tenants/{tenantId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Employee task assignments belonging to a tenant."
+    },
+    "/tenants/{tenantId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "In-app notifications belonging to a tenant."
+    },
+    "/tenants/{tenantId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit events belonging to a tenant."
+    },
+    "/tenants/{tenantId}/privacyRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PrivacyRequest" },
+      "description": "Data export, erasure, and closure requests belonging to a tenant."
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "VyaparOS — Unified Small Business OS",
+  "description": "Configurable multi-tenant CRM, POS billing, inventory, customer ledger, and service operations platform for Indian retail and service enterprises.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
